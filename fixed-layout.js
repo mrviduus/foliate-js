@@ -56,6 +56,7 @@ export class FixedLayout extends HTMLElement {
             justify-content: safe center;
             align-items: safe center;
             overflow: auto;
+            scrollbar-gutter: stable;
         }`)
 
         this.#observer.observe(this)
@@ -109,7 +110,8 @@ export class FixedLayout extends HTMLElement {
         const left = this.#left ?? {}
         const right = this.#center ?? this.#right ?? {}
         const target = side === 'left' ? left : right
-        const { width, height } = this.getBoundingClientRect()
+        // the box inside the scrollbar's room (a page as wide as the box overflowed it by the scrollbar)
+        const { clientWidth: width, clientHeight: height } = this
         const portrait = this.spread !== 'both' && this.spread !== 'portrait'
             && height > width
         this.#portrait = portrait
