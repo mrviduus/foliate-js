@@ -26,6 +26,9 @@ const latestRender = new WeakMap()
 // is cancelled when another starts, instead of holding up the page wanted now
 const rendering = new Map()
 
+// the most pixels one page's canvas holds (2^23, about 32 MB): above, the page is drawn smaller and stretched
+export const MAX_CANVAS_PIXELS = 2 ** 23
+
 const render = async (page, doc, zoom, answer) => {
     const token = {}
     latestRender.set(doc, token)
@@ -34,13 +37,18 @@ const render = async (page, doc, zoom, answer) => {
     doc.documentElement.style.transform = `scale(${1 / devicePixelRatio})`
     doc.documentElement.style.transformOrigin = 'top left'
     doc.documentElement.style.setProperty('--scale-factor', scale)
-    const viewport = page.getViewport({ scale })
+    const full = page.getViewport({ scale })
+    // a zoomed page is drawn at most MAX_CANVAS_PIXELS and stretched (as pdf.js' viewer does): one canvas of a large
+    // page at 3x on a phone is over 200 MB, and an allocation that fails stops the book
+    const cap = Math.min(1, Math.sqrt(MAX_CANVAS_PIXELS / (full.width * full.height)))
+    const viewport = cap < 1 ? page.getViewport({ scale: scale * cap }) : full
 
     // the canvas must be in the `PDFDocument`'s `ownerDocument`
     // (`globalThis.document` by default); that's where the fonts are loaded
     const canvas = document.createElement('canvas')
     canvas.height = viewport.height
     canvas.width = viewport.width
+    if (cap < 1) Object.assign(canvas.style, { width: `${full.width}px`, height: `${full.height}px` })
     const canvasContext = canvas.getContext('2d')
     for (const [d, task] of rendering) if (d === doc || !d.defaultView) {
         rendering.delete(d)

@@ -43,6 +43,7 @@ export class FixedLayout extends HTMLElement {
     #center
     #side
     #zoom
+    #scale = 1
     constructor() {
         super()
 
@@ -52,8 +53,8 @@ export class FixedLayout extends HTMLElement {
             width: 100%;
             height: 100%;
             display: flex;
-            justify-content: center;
-            align-items: center;
+            justify-content: safe center;
+            align-items: safe center;
             overflow: auto;
         }`)
 
@@ -131,6 +132,7 @@ export class FixedLayout extends HTMLElement {
                             left.height ?? blankHeight,
                             right.height ?? blankHeight)))
             ) || 1
+        this.#scale = scale
 
         const transform = frame => {
             let { element, iframe, width, height, blank, onZoom } = frame
@@ -163,8 +165,15 @@ export class FixedLayout extends HTMLElement {
             transform(right)
         }
     }
+    /** The scale of the last render: CSS px per page unit (what a number `zoom` sets). */
+    get scale() {
+        return this.#scale
+    }
     async #showSpread({ left, right, center, side }) {
         this.#root.replaceChildren()
+        // a new spread starts at its top-left (a zoomed page scrolled down must not open the next one half-way)
+        this.scrollTop = 0
+        this.scrollLeft = 0
         this.#left = null
         this.#right = null
         this.#center = null
