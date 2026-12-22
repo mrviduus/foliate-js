@@ -420,6 +420,9 @@ class View {
     }
 }
 
+// CSS px a finger moves, at least, for a swipe
+const MIN_SWIPE = 30
+
 // NOTE: everything here assumes the so-called "negative scroll type" for RTL
 export class Paginator extends HTMLElement {
     static observedAttributes = [
@@ -557,7 +560,15 @@ export class Paginator extends HTMLElement {
         this.#footer = this.#root.getElementById('footer')
 
         this.#observer.observe(this.#container)
-        this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
+        this.#container.addEventListener('scroll', () => {
+            // the browser scrolls the container when a selection's handle or a
+            // drag nears its edge: a page with a selection stays where it is
+            const offset = this.#scrollBounds?.[0]
+            if (!this.scrolled && !this.#touchScrolled
+            && offset != null && this.#container[this.scrollProp] !== offset
+            && this.#hasSelection()) this.#container[this.scrollProp] = offset
+            this.dispatchEvent(new Event('scroll'))
+        })
         this.#container.addEventListener('scroll', debounce(() => {
             if (this.scrolled) {
                 // swallow only the scroll the anchoring itself caused: the
@@ -572,10 +583,12 @@ export class Paginator extends HTMLElement {
         this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
         this.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
         this.addEventListener('touchend', this.#onTouchEnd.bind(this))
+        this.addEventListener('touchcancel', this.#onTouchCancel.bind(this))
         this.addEventListener('load', ({ detail: { doc } }) => {
             doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
             doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
             doc.addEventListener('touchend', this.#onTouchEnd.bind(this))
+            doc.addEventListener('touchcancel', this.#onTouchCancel.bind(this))
         })
 
         this.addEventListener('relocate', ({ detail }) => {
@@ -600,6 +613,8 @@ export class Paginator extends HTMLElement {
             let isPointerSelecting = false
             doc.addEventListener('pointerdown', () => isPointerSelecting = true)
             doc.addEventListener('pointerup', () => isPointerSelecting = false)
+            // a long press ends the pointer this way: the system selects from there
+            doc.addEventListener('pointercancel', () => isPointerSelecting = false)
             let isKeyboardSelecting = false
             doc.addEventListener('keydown', () => isKeyboardSelecting = true)
             doc.addEventListener('keyup', () => isKeyboardSelecting = false)
@@ -832,8 +847,13 @@ export class Paginator extends HTMLElement {
         this.#touchState = {
             x: touch?.screenX, y: touch?.screenY,
             t: e.timeStamp,
-            vx: 0, xy: 0,
+            vx: 0, vy: 0,
+            x0: touch?.screenX, y0: touch?.screenY, t0: e.timeStamp,
         }
+    }
+    #hasSelection() {
+        const sel = this.#view?.document?.getSelection?.()
+        return !!sel?.rangeCount && !sel.isCollapsed
     }
     #onTouchMove(e) {
         const state = this.#touchState
@@ -844,6 +864,8 @@ export class Paginator extends HTMLElement {
             if (this.#touchScrolled) e.preventDefault()
             return
         }
+        // the finger selects text: not a swipe
+        if (this.#hasSelection()) return
         e.preventDefault()
         const touch = e.changedTouches[0]
         const x = touch.screenX, y = touch.screenY
@@ -857,16 +879,31 @@ export class Paginator extends HTMLElement {
         this.#touchScrolled = true
         this.scrollBy(dx, dy)
     }
-    #onTouchEnd() {
+    // The speed a turn is decided with: the average of the whole touch, not of its
+    // last move (a finger that settles before a long press ends with a fast one).
+    // None for a touch too short for a swipe, or one that ends moving back.
+    #swipeVelocity({ timeStamp }) {
+        const { x, y, x0, y0, t0, vx, vy } = this.#touchState
+        const distance = this.#vertical ? y0 - y : x0 - x
+        const last = this.#vertical ? vy : vx
+        if (Math.abs(distance) < MIN_SWIPE || distance * last < 0) return 0
+        return distance / Math.max(1, timeStamp - t0)
+    }
+    #onTouchCancel() {
+        // the system took the touch over: a page dragged part of the way goes back
+        if (this.#touchScrolled && !this.scrolled) this.snap(0, 0)
+        this.#touchScrolled = false
+    }
+    #onTouchEnd(e) {
         this.#touchScrolled = false
         if (this.scrolled) return
 
         // XXX: Firefox seems to report scale as 1... sometimes...?
         // at this point I'm basically throwing `requestAnimationFrame` at
         // anything that doesn't work
+        const v = this.#swipeVelocity(e)
         requestAnimationFrame(() => {
-            if (globalThis.visualViewport.scale === 1)
-                this.snap(this.#touchState.vx, this.#touchState.vy)
+            if (globalThis.visualViewport.scale === 1) this.snap(v, v)
         })
     }
     // allows one to process rects as if they were LTR and horizontal
