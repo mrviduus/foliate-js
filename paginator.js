@@ -848,6 +848,7 @@ export class Paginator extends HTMLElement {
     #onTouchStart(e) {
         const touch = e.changedTouches[0]
         this.#touchState = {
+            id: touch?.identifier,
             x: touch?.screenX, y: touch?.screenY,
             t: e.timeStamp,
             vx: 0, vy: 0,
@@ -894,18 +895,23 @@ export class Paginator extends HTMLElement {
         this.#touchScrolled = true
         this.scrollBy(dx, dy)
     }
-    // A flick turns the page: a touch of at least MIN_SWIPE that still moves the
-    // same way, fast enough, when the finger lifts. Any other touch has no speed:
-    // the page the finger dragged furthest into view stays.
-    #swipeVelocity({ timeStamp }) {
-        const { x, y, x0, y0, moves } = this.#touchState
+    // What a touch does when the finger lifts: 1 the next page, -1 the previous, 0 neither
+    // (the page the finger dragged furthest into view stays). A swipe is long, at any speed
+    // (a busy page gets its moves late: the times say little), or a short flick.
+    #swipeVelocity({ timeStamp, changedTouches: [touch] }) {
+        const { id, x0, y0, moves } = this.#touchState
+        // no drag of the page (selected text, a pinch), or another finger lifts
+        if (moves.length < 2 || touch.identifier !== id) return 0
         const along = p => this.#vertical ? p.y : p.x
-        const distance = along({ x: x0, y: y0 }) - along({ x, y })
-        // where the finger was SWIPE_WINDOW ago: a finger at rest sends no moves
+        const end = along({ x: touch.screenX, y: touch.screenY })
+        const distance = along({ x: x0, y: y0 }) - end
+        if (Math.abs(distance) < MIN_SWIPE) return 0
+        // where the finger was SWIPE_WINDOW ago: a finger at rest sends no moves, and lifts at the last one
         const from = moves.filter(m => timeStamp - m.t >= SWIPE_WINDOW).pop() ?? moves[0]
-        const v = (along(from) - along({ x, y })) / Math.max(1, Math.min(SWIPE_WINDOW, timeStamp - from.t))
-        const flick = Math.abs(distance) >= MIN_SWIPE && Math.abs(v) >= MIN_SWIPE_SPEED && distance * v > 0
-        return flick ? Math.sign(v) : 0
+        const v = (along(from) - end) / Math.max(1, Math.min(SWIPE_WINDOW, timeStamp - from.t))
+        const fast = Math.abs(v) >= MIN_SWIPE_SPEED
+        if (fast && distance * v < 0) return 0 // the finger went back
+        return fast || Math.abs(distance) >= this.size / 4 ? Math.sign(distance) : 0
     }
     #onTouchCancel() {
         // the system took the touch over: a page dragged part of the way goes back
