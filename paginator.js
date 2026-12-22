@@ -422,6 +422,9 @@ class View {
 
 // CSS px a finger moves, at least, for a swipe
 const MIN_SWIPE = 30
+// the speed of a flick (px/ms), over the last ms before the finger lifts
+const MIN_SWIPE_SPEED = 0.25
+const SWIPE_WINDOW = 100
 
 // NOTE: everything here assumes the so-called "negative scroll type" for RTL
 export class Paginator extends HTMLElement {
@@ -848,12 +851,19 @@ export class Paginator extends HTMLElement {
             x: touch?.screenX, y: touch?.screenY,
             t: e.timeStamp,
             vx: 0, vy: 0,
-            x0: touch?.screenX, y0: touch?.screenY, t0: e.timeStamp,
+            x0: touch?.screenX, y0: touch?.screenY,
+            moves: [{ x: touch?.screenX, y: touch?.screenY, t: e.timeStamp }],
         }
     }
     #hasSelection() {
         const sel = this.#view?.document?.getSelection?.()
         return !!sel?.rangeCount && !sel.isCollapsed
+    }
+    #selectionShown() {
+        const rect = this.#view.document.getSelection().getRangeAt(0).getBoundingClientRect()
+        const { left, right } = this.#getRectMapper()(rect)
+        const size = this.#rtl ? -this.size : this.size
+        return right > this.start - size && left < this.end - size
     }
     #onTouchMove(e) {
         const state = this.#touchState
@@ -864,8 +874,12 @@ export class Paginator extends HTMLElement {
             if (this.#touchScrolled) e.preventDefault()
             return
         }
-        // the finger selects text: not a swipe
-        if (this.#hasSelection()) return
+        if (this.#hasSelection()) {
+            // the finger selects text: not a swipe
+            if (this.#selectionShown()) return
+            // left behind on another page: it ends with the swipe
+            this.#view.document.getSelection().removeAllRanges()
+        }
         e.preventDefault()
         const touch = e.changedTouches[0]
         const x = touch.screenX, y = touch.screenY
@@ -876,18 +890,22 @@ export class Paginator extends HTMLElement {
         state.t = e.timeStamp
         state.vx = dx / dt
         state.vy = dy / dt
+        state.moves.push({ x, y, t: state.t })
         this.#touchScrolled = true
         this.scrollBy(dx, dy)
     }
-    // The speed a turn is decided with: the average of the whole touch, not of its
-    // last move (a finger that settles before a long press ends with a fast one).
-    // None for a touch too short for a swipe, or one that ends moving back.
+    // A flick turns the page: a touch of at least MIN_SWIPE that still moves the
+    // same way, fast enough, when the finger lifts. Any other touch has no speed:
+    // the page the finger dragged furthest into view stays.
     #swipeVelocity({ timeStamp }) {
-        const { x, y, x0, y0, t0, vx, vy } = this.#touchState
-        const distance = this.#vertical ? y0 - y : x0 - x
-        const last = this.#vertical ? vy : vx
-        if (Math.abs(distance) < MIN_SWIPE || distance * last < 0) return 0
-        return distance / Math.max(1, timeStamp - t0)
+        const { x, y, x0, y0, moves } = this.#touchState
+        const along = p => this.#vertical ? p.y : p.x
+        const distance = along({ x: x0, y: y0 }) - along({ x, y })
+        // where the finger was SWIPE_WINDOW ago: a finger at rest sends no moves
+        const from = moves.filter(m => timeStamp - m.t >= SWIPE_WINDOW).pop() ?? moves[0]
+        const v = (along(from) - along({ x, y })) / Math.max(1, Math.min(SWIPE_WINDOW, timeStamp - from.t))
+        const flick = Math.abs(distance) >= MIN_SWIPE && Math.abs(v) >= MIN_SWIPE_SPEED && distance * v > 0
+        return flick ? Math.sign(v) : 0
     }
     #onTouchCancel() {
         // the system took the touch over: a page dragged part of the way goes back
